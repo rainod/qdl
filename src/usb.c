@@ -455,6 +455,11 @@ static int usb_open(struct qdl_device *qdl, const char *serial)
 	int visible;
 	int ret;
 
+	if (serial)
+		snprintf(qdl->serial, sizeof(qdl->serial), "%s", serial);
+	else
+		qdl->serial[0] = '\0';
+
 	for (;;) {
 		ret = usb_open_once(qdl, serial, &visible);
 		if (ret == 0)

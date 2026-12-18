@@ -365,6 +365,11 @@ static int qud_open(struct qdl_device *qdl, const char *serial)
 	int found;
 	int i;
 
+	if (serial)
+		snprintf(qdl->serial, sizeof(qdl->serial), "%s", serial);
+	else
+		qdl->serial[0] = '\0';
+
 	/* Allow an explicit \\.\COMx (or COMx) path via --serial. */
 	if (serial && (serial[0] == '\\' ||
 		       (strlen(serial) >= 3 &&

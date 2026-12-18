@@ -1864,9 +1864,39 @@ static int firehose_detect_and_configure(struct qdl_device *qdl,
 
 		if (ret == FIREHOSE_ACK) {
 			break;
-		} else if (ret != -ETIMEDOUT) {
+		} else if (ret != -ETIMEDOUT && ret != -EIO && ret != -ENODEV) {
 			ux_err("configure request failed\n");
 			return -1;
+		}
+
+		/*
+		 * USB re-enumeration during the Sahara -> Firehose handoff is
+		 * common on macOS (IOKit tears down and recreates the USB
+		 * service when the SoC enters Firehose programmer mode).  On
+		 * other hosts it is mostly seen with flaky cables or hub setups.
+		 *
+		 * The original libusb handle becomes stale when the device
+		 * drops off the bus, so plain retries on the same handle never
+		 * recover.  Tear it down and open a fresh one; usb_open() already
+		 * has a 250 ms poll loop waiting for the device to come back
+		 * up, so we block here until that succeeds or the surrounding
+		 * 5 second window expires.
+		 */
+		if (ret == -EIO || ret == -ENODEV) {
+			ux_warnx_tag(UX_TAG_FIREHOSE,
+				     "configure hit transient USB error (%s), "
+				     "re-opening device...",
+				     ret == -EIO ? "I/O" : "no device");
+
+			qdl_close(qdl);
+
+			ret = qdl->open(qdl,
+					qdl->serial[0] ? qdl->serial : NULL);
+			if (ret < 0) {
+				ux_err("failed to re-open device after "
+				       "transient USB error\n");
+				return -1;
+			}
 		}
 
 		gettimeofday(&now, NULL);

@@ -51,6 +51,11 @@ static int auto_open(struct qdl_device *qdl, const char *serial)
 	int visible;
 	int ret;
 
+	if (serial)
+		snprintf(qdl->serial, sizeof(qdl->serial), "%s", serial);
+	else
+		qdl->serial[0] = '\0';
+
 	usb_dev = usb_init();
 	if (!usb_dev)
 		return -1;

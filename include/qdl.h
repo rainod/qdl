@@ -87,6 +87,14 @@ struct qdl_device {
 	unsigned int slot;
 	bool zlp_aware_host;
 
+	/*
+	 * Serial (or COM path on Windows) last passed to ->open().  Saved so
+	 * transports can transparently re-establish a fresh handle on USB
+	 * re-enumeration (common on macOS during the Sahara -> Firehose
+	 * handoff).  Empty when no --serial was given.
+	 */
+	char serial[64];
+
 	int (*open)(struct qdl_device *qdl, const char *serial);
 	int (*read)(struct qdl_device *qdl, void *buf, size_t len, unsigned int timeout);
 	int (*write)(struct qdl_device *qdl, const void *buf, size_t nbytes, unsigned int timeout);
