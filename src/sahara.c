@@ -112,6 +112,17 @@ typedef struct {
 #define SAHARA_RESET_RETRIES	5
 #define SAHARA_RESET_VERIFY_TIMEOUT_MS	3000
 
+/*
+ * Absolute maximum size of a Sahara packet we will accept from the device
+ * before rejecting it as corrupted.  Sahara packets are tiny (the largest
+ * is ~0x30 bytes for HELLO, ~0x20 for READ_DATA64), so anything beyond
+ * this range is either a bogus length field or the beginning of a bulk
+ * data read that happens to have the same wire format.  1 MiB keeps us
+ * well above any imaginable legitimate packet while still ruling out
+ * garbage.
+ */
+#define SAHARA_MAX_PACKET	(1024 * 1024)
+
 struct sahara_pkt {
 	uint32_t cmd;
 	uint32_t length;
@@ -1406,6 +1417,95 @@ firehose:
 	return 1;
 }
 
+/*
+ * sahara_read_packet() - Read one framed Sahara packet from the device
+ * @qdl: device handle
+ * @buf: caller-supplied buffer for the packet
+ * @buflen: size of @buf (must be >= SAHARA_MIN_HEADER_SIZE)
+ * @timeout_ms: per-read timeout in milliseconds
+ *
+ * Sahara messages begin with an 8 byte header (cmd, length) where length
+ * counts the entire packet including the header itself.  On stream-oriented
+ * transports (Windows COM via the QDLoader 9008 driver, virtio-console, ...)
+ * a single qdl_read() can concatenate multiple packets or split one packet
+ * across reads because the driver does not preserve USB bulk-transfer
+ * boundaries.  The older direct "n == pkt->length" check therefore fails
+ * intermittently on those hosts even though libusb targets always produce
+ * exactly one packet per read.
+ *
+ * Assemble one complete packet by looping qdl_read() until we have the
+ * full header, look up the declared length, and continue until the body
+ * arrives.  Any trailing bytes that belong to the next packet are pushed
+ * back so the next call (or any other qdl_read() consumer) picks them up
+ * before any new transport I/O.
+ *
+ * Returns the number of bytes in the assembled packet (>= 0), or a negative
+ * errno on failure.
+ */
+static int sahara_read_packet(struct qdl_device *qdl, void *buf, size_t buflen,
+			      unsigned int timeout_ms)
+{
+	struct sahara_pkt *pkt = buf;
+	size_t have = 0;
+	uint32_t total;
+	int n;
+
+	/*
+	 * Header is 8 bytes: cmd (4) + length (4).  We need at least
+	 * that much before we can validate anything.
+	 */
+	while (have < sizeof(uint32_t) * 2) {
+		n = qdl_read(qdl, (char *)buf + have,
+			     sizeof(uint32_t) * 2 - have, timeout_ms);
+		if (n < 0)
+			return n;
+		have += n;
+	}
+
+	total = pkt->length;
+
+	/* Sanity-check before we trust the declared length. */
+	if (total < sizeof(uint32_t) * 2 || total > SAHARA_MAX_PACKET) {
+		ux_err_tag(UX_TAG_SAHARA,
+			   "invalid packet length %u (cmd 0x%02x)\n",
+			   total, pkt->cmd);
+		return -EINVAL;
+	}
+
+	if (total > buflen) {
+		ux_err_tag(UX_TAG_SAHARA,
+			   "packet length %u exceeds buffer %zu\n",
+			   total, buflen);
+		return -EINVAL;
+	}
+
+	/*
+	 * Have the full header; loop reads until we have the complete body.
+	 * On stream transports this normally takes one more read, but on
+	 * USB every read already returned the whole packet plus extras that
+	 * qdl_push_back() will stash below.
+	 */
+	while (have < total) {
+		n = qdl_read(qdl, (char *)buf + have, total - have, timeout_ms);
+		if (n < 0)
+			return n;
+		have += n;
+	}
+
+	/*
+	 * If a single transport read returned more than one packet's worth
+	 * of data, push the tail back so the next packet can be framed
+	 * independently.  This is the common case on stream transports.
+	 */
+	if (n > 0 && have > total) {
+		n = qdl_push_back(qdl, (char *)buf + total, have - total);
+		if (n)
+			return n;
+	}
+
+	return total;
+}
+
 int sahara_run(struct qdl_device *qdl, const struct sahara_image *images,
 	       const char *ramdump_path,
 	       const char *ramdump_filter)
@@ -1467,11 +1567,27 @@ int sahara_run(struct qdl_device *qdl, const struct sahara_image *images,
 		}
 		first_read = false;
 
-		pkt = (struct sahara_pkt *)buf;
-		if ((uint32_t)n != pkt->length) {
-			ux_err_tag(UX_TAG_SAHARA, "request length not matching received request\n");
-			return -EINVAL;
+		/*
+		 * The firehose probe above already consumed the first chunk.
+		 * Push it back into the transport's pending buffer so that
+		 * the framing helper below can assemble it with any later
+		 * chunks into a complete Sahara packet.  Subsequent reads go
+		 * straight through the framing helper which also handles the
+		 * same concatenation on stream transports.
+		 */
+		if (qdl_push_back(qdl, buf, n)) {
+			ux_err_tag(UX_TAG_SAHARA, "failed to push back firehose probe data\n");
+			return -EIO;
 		}
+
+		n = sahara_read_packet(qdl, buf, sizeof(buf),
+				       SAHARA_CMD_TIMEOUT_MS);
+		if (n < 0) {
+			/* sahara_read_packet already logged the length error */
+			return n;
+		}
+
+		pkt = (struct sahara_pkt *)buf;
 
 		switch (pkt->cmd) {
 		case SAHARA_HELLO_CMD:
