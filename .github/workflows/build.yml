@@ -124,8 +124,6 @@ jobs:
       matrix:
         include:
           - { sys: macos-26, os: 26, arch: arm64 }
-          - { sys: macos-15, os: 15, arch: arm64 }
-          - { sys: macos-15-intel, os: 15, arch: intel }
     runs-on: ${{ matrix.sys }}
 
     steps:
