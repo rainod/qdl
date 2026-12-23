@@ -24,6 +24,7 @@
  * claiming anything.
  */
 #include <sys/types.h>
+#include <sys/time.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdbool.h>
@@ -139,6 +140,10 @@ static int usb_read_string(struct libusb_device_handle *handle, uint8_t index,
 		    !usb_string_error_transient(ret))
 			return ret;
 
+		ux_debug_tag(UX_TAG_USB,
+			     "string descriptor %u read failed: %s, retrying (%d/%d)\n",
+			     index, libusb_strerror(ret), attempt,
+			     USB_STRING_ATTEMPTS);
 		usleep(USB_STRING_RETRY_US);
 	}
 }
@@ -157,10 +162,13 @@ static bool usb_read_serial(struct libusb_device_handle *handle,
 
 	ret = usb_read_string(handle, desc->iProduct, buf, sizeof(buf));
 	if (ret >= 0) {
+		ux_debug_tag(UX_TAG_USB, "iProduct(%u): \"%s\"\n",
+			     desc->iProduct, buf);
 		p = strstr(buf, "_SN:");
 		if (p) {
 			p += strlen("_SN:");
 			p[strcspn(p, " _")] = '\0';
+			ux_debug_tag(UX_TAG_USB, "serial from iProduct: \"%s\"\n", p);
 			snprintf(out, out_len, "%s", p);
 			return true;
 		}
@@ -173,8 +181,13 @@ static bool usb_read_serial(struct libusb_device_handle *handle,
 		if (ret != LIBUSB_ERROR_NOT_FOUND)
 			ux_warnx("failed to read iSerialNumber descriptor: %s",
 				 libusb_strerror(ret));
+		ux_debug_tag(UX_TAG_USB, "iSerialNumber(%u) read failed: %s\n",
+			     desc->iSerialNumber, libusb_strerror(ret));
 		return false;
 	}
+
+	ux_debug_tag(UX_TAG_USB, "iSerialNumber(%u): \"%s\"\n",
+		     desc->iSerialNumber, out);
 
 	return ret > 0;
 }
@@ -188,10 +201,21 @@ static bool usb_match_serial(struct libusb_device_handle *handle, const char *se
 	if (!serial)
 		return true;
 
-	if (!usb_read_serial(handle, desc, buf, sizeof(buf)))
+	if (!usb_read_serial(handle, desc, buf, sizeof(buf))) {
+		ux_debug_tag(UX_TAG_USB,
+			     "serial unavailable, cannot match requested \"%s\"\n",
+			     serial);
 		return false;
+	}
 
-	return strcasecmp(buf, serial) == 0;
+	if (strcasecmp(buf, serial) != 0) {
+		ux_debug_tag(UX_TAG_USB,
+			     "serial mismatch: device reports \"%s\", requested \"%s\"\n",
+			     buf, serial);
+		return false;
+	}
+
+	return true;
 }
 
 /*
@@ -301,6 +325,19 @@ static bool usb_match_device(struct libusb_device_handle *handle,
 		}
 	}
 
+	if (!found) {
+		ux_debug_tag(UX_TAG_USB, "no EDL interface on matched device\n");
+		for (k = 0; k < config->bNumInterfaces; k++) {
+			ifc = config->interface[k].altsetting;
+			ux_debug_tag(UX_TAG_USB,
+				     "  interface %u: class 0x%02x subclass 0x%02x "
+				     "protocol 0x%02x endpoints %u\n",
+				     ifc->bInterfaceNumber, ifc->bInterfaceClass,
+				     ifc->bInterfaceSubClass, ifc->bInterfaceProtocol,
+				     ifc->bNumEndpoints);
+		}
+	}
+
 	libusb_free_config_descriptor(config);
 
 	return found;
@@ -315,9 +352,14 @@ static int usb_open_device(libusb_device *dev,
 	int ifc_num;
 	int ret;
 
+	ux_debug_tag(UX_TAG_USB,
+		     "probing EDL device bus %u addr %u (VID 0x%04x PID 0x%04x)\n",
+		     libusb_get_bus_number(dev), libusb_get_device_address(dev),
+		     desc->idVendor, desc->idProduct);
+
 	ret = libusb_open(dev, &handle);
 	if (ret < 0) {
-		ux_warnx("unable to open USB device");
+		ux_warnx("unable to open USB device: %s", libusb_strerror(ret));
 		return 0;
 	}
 
@@ -449,8 +491,12 @@ int usb_open_once(struct qdl_device *qdl, const char *serial, int *visible_out)
 	return visible == 0 ? -ENODEV : -EBUSY;
 }
 
-static int usb_open(struct qdl_device *qdl, const char *serial)
+static int usb_open(struct qdl_device *qdl, const char *serial,
+		    unsigned int timeout_ms)
 {
+	struct timeval deadline;
+	struct timeval now;
+	bool bounded = timeout_ms > 0;
 	int visible_prev = -1;
 	int visible;
 	int ret;
@@ -459,6 +505,16 @@ static int usb_open(struct qdl_device *qdl, const char *serial)
 		snprintf(qdl->serial, sizeof(qdl->serial), "%s", serial);
 	else
 		qdl->serial[0] = '\0';
+
+	if (bounded) {
+		gettimeofday(&deadline, NULL);
+		deadline.tv_sec += timeout_ms / 1000;
+		deadline.tv_usec += (timeout_ms % 1000) * 1000;
+		if (deadline.tv_usec >= 1000000) {
+			deadline.tv_sec++;
+			deadline.tv_usec -= 1000000;
+		}
+	}
 
 	for (;;) {
 		ret = usb_open_once(qdl, serial, &visible);
@@ -478,6 +534,12 @@ static int usb_open(struct qdl_device *qdl, const char *serial)
 					visible);
 			}
 			visible_prev = visible;
+		}
+
+		if (bounded) {
+			gettimeofday(&now, NULL);
+			if (!timercmp(&now, &deadline, <))
+				return -ETIMEDOUT;
 		}
 
 		usleep(250000);

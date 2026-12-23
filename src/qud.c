@@ -354,7 +354,8 @@ static int win_configure_handle(HANDLE h)
 	return 0;
 }
 
-static int qud_open(struct qdl_device *qdl, const char *serial)
+static int qud_open(struct qdl_device *qdl, const char *serial,
+		    unsigned int timeout_ms __unused)
 {
 	struct qdl_device_qud *qd = container_of(qdl,
 						 struct qdl_device_qud,

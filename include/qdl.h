@@ -95,7 +95,12 @@ struct qdl_device {
 	 */
 	char serial[64];
 
-	int (*open)(struct qdl_device *qdl, const char *serial);
+	/*
+	 * Open (or reopen) the transport.  @timeout_ms bounds the wait for
+	 * the device to become available; 0 waits indefinitely.  A bounded
+	 * open returns -ETIMEDOUT if the device does not appear in time.
+	 */
+	int (*open)(struct qdl_device *qdl, const char *serial, unsigned int timeout_ms);
 	int (*read)(struct qdl_device *qdl, void *buf, size_t len, unsigned int timeout);
 	int (*write)(struct qdl_device *qdl, const void *buf, size_t nbytes, unsigned int timeout);
 	void (*close)(struct qdl_device *qdl);
@@ -130,7 +135,7 @@ struct libusb_device_handle;
 
 struct qdl_device *qdl_init(enum QDL_DEVICE_TYPE type);
 void qdl_deinit(struct qdl_device *qdl);
-int qdl_open(struct qdl_device *qdl, const char *serial);
+int qdl_open(struct qdl_device *qdl, const char *serial, unsigned int timeout_ms);
 void qdl_close(struct qdl_device *qdl);
 int qdl_read(struct qdl_device *qdl, void *buf, size_t len, unsigned int timeout);
 int qdl_push_back(struct qdl_device *qdl, const void *buf, size_t len);

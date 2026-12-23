@@ -1879,10 +1879,29 @@ static int firehose_detect_and_configure(struct qdl_device *qdl,
 		 * drops off the bus, so plain retries on the same handle never
 		 * recover.  Tear it down and open a fresh one; usb_open() already
 		 * has a 250 ms poll loop waiting for the device to come back
-		 * up, so we block here until that succeeds or the surrounding
-		 * 5 second window expires.
+		 * up, so bound the wait by the remaining configure timeout.
 		 */
 		if (ret == -EIO || ret == -ENODEV) {
+			struct timeval remaining;
+			unsigned int timeout_ms;
+
+			gettimeofday(&now, NULL);
+			if (!timercmp(&now, &timeout, <)) {
+				ux_err("failed to detect firehose programmer\n");
+				return -1;
+			}
+
+			remaining.tv_sec = timeout.tv_sec - now.tv_sec;
+			remaining.tv_usec = timeout.tv_usec - now.tv_usec;
+			if (remaining.tv_usec < 0) {
+				remaining.tv_sec--;
+				remaining.tv_usec += 1000000;
+			}
+			timeout_ms = remaining.tv_sec * 1000 +
+				     remaining.tv_usec / 1000;
+			if (!timeout_ms)
+				timeout_ms = 1;
+
 			ux_warnx_tag(UX_TAG_FIREHOSE,
 				     "configure hit transient USB error (%s), "
 				     "re-opening device...",
@@ -1890,8 +1909,9 @@ static int firehose_detect_and_configure(struct qdl_device *qdl,
 
 			qdl_close(qdl);
 
-			ret = qdl->open(qdl,
-					qdl->serial[0] ? qdl->serial : NULL);
+			ret = qdl_open(qdl,
+				       qdl->serial[0] ? qdl->serial : NULL,
+				       timeout_ms);
 			if (ret < 0) {
 				ux_err("failed to re-open device after "
 				       "transient USB error\n");

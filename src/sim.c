@@ -492,7 +492,8 @@ static void sim_vip_check_chunk(struct qdl_device_sim *qdl_sim,
 	qdl_sim->vip_hash_idx++;
 }
 
-static int sim_open(struct qdl_device *qdl, const char *serial __unused)
+static int sim_open(struct qdl_device *qdl, const char *serial __unused,
+		    unsigned int timeout_ms __unused)
 {
 	struct qdl_device_sim *qdl_sim = container_of(qdl, struct qdl_device_sim, base);
 

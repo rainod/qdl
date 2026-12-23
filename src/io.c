@@ -38,9 +38,9 @@ void qdl_set_out_chunk_size(struct qdl_device *qdl, long size)
 	qdl->set_out_chunk_size(qdl, size);
 }
 
-int qdl_open(struct qdl_device *qdl, const char *serial)
+int qdl_open(struct qdl_device *qdl, const char *serial, unsigned int timeout_ms)
 {
-	return qdl->open(qdl, serial);
+	return qdl->open(qdl, serial, timeout_ms);
 }
 
 void qdl_close(struct qdl_device *qdl)

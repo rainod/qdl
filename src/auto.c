@@ -10,6 +10,7 @@
  * inner.
  */
 
+#include <sys/time.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -39,7 +40,8 @@ static void auto_bind_inner(struct qdl_device_auto *wrap, struct qdl_device *inn
 		inner->set_out_chunk_size(inner, wrap->pending_chunk_size);
 }
 
-static int auto_open(struct qdl_device *qdl, const char *serial)
+static int auto_open(struct qdl_device *qdl, const char *serial,
+		     unsigned int timeout_ms)
 {
 	struct qdl_device_auto *wrap = to_auto(qdl);
 	struct qdl_device *usb_dev;
@@ -47,6 +49,9 @@ static int auto_open(struct qdl_device *qdl, const char *serial)
 	struct qdl_device *qud_dev;
 	int qud_count;
 #endif
+	struct timeval deadline;
+	struct timeval now;
+	bool bounded = timeout_ms > 0;
 	int visible_prev = -1;
 	int visible;
 	int ret;
@@ -68,6 +73,16 @@ static int auto_open(struct qdl_device *qdl, const char *serial)
 	}
 #endif
 
+	if (bounded) {
+		gettimeofday(&deadline, NULL);
+		deadline.tv_sec += timeout_ms / 1000;
+		deadline.tv_usec += (timeout_ms % 1000) * 1000;
+		if (deadline.tv_usec >= 1000000) {
+			deadline.tv_sec++;
+			deadline.tv_usec -= 1000000;
+		}
+	}
+
 	for (;;) {
 		ret = usb_open_once(usb_dev, serial, &visible);
 		if (ret == 0) {
@@ -77,13 +92,15 @@ static int auto_open(struct qdl_device *qdl, const char *serial)
 			auto_bind_inner(wrap, usb_dev);
 			return 0;
 		}
-		if (ret == -EIO)
+		if (ret == -EIO) {
+			ret = -1;
 			goto fail;
+		}
 
 #ifdef _WIN32
 		qud_count = qud_probe_present();
 		if (qud_count > 0 || ret == -EBUSY) {
-			if (qud_dev->open(qud_dev, serial) == 0) {
+			if (qud_dev->open(qud_dev, serial, timeout_ms) == 0) {
 				if (!wrap->base.zlp_aware_host) {
 					ux_err("--no-zlp-aware-host is not supported with the QUD backend\n");
 					qud_dev->close(qud_dev);
@@ -110,6 +127,14 @@ static int auto_open(struct qdl_device *qdl, const char *serial)
 			visible_prev = visible;
 		}
 
+		if (bounded) {
+			gettimeofday(&now, NULL);
+			if (!timercmp(&now, &deadline, <)) {
+				ret = -ETIMEDOUT;
+				goto fail;
+			}
+		}
+
 		usleep(250000);
 	}
 
@@ -118,7 +143,7 @@ fail:
 #ifdef _WIN32
 	qdl_deinit(qud_dev);
 #endif
-	return -1;
+	return ret;
 }
 
 static int auto_read(struct qdl_device *qdl, void *buf, size_t len, unsigned int timeout)

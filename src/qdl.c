@@ -139,7 +139,7 @@ static struct qdl_device *qdl_session_open(enum QDL_DEVICE_TYPE dev_type, const 
 	if (qdl_debug)
 		print_version();
 
-	if (qdl_open(qdl, serial)) {
+	if (qdl_open(qdl, serial, 0)) {
 		qdl_deinit(qdl);
 		return NULL;
 	}
@@ -981,7 +981,7 @@ static int qdl_flash(int argc, char **argv)
 		}
 	}
 
-	ret = qdl_open(qdl, opts.serial);
+	ret = qdl_open(qdl, opts.serial, 0);
 	if (ret)
 		goto out_cleanup;
 
