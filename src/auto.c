@@ -36,6 +36,11 @@ static void auto_bind_inner(struct qdl_device_auto *wrap, struct qdl_device *inn
 	inner->zlp_aware_host = wrap->base.zlp_aware_host;
 	wrap->inner = inner;
 	wrap->base.max_payload_size = inner->max_payload_size;
+	wrap->base.bus_number = inner->bus_number;
+	wrap->base.port_count = inner->port_count;
+	memcpy(wrap->base.port_numbers, inner->port_numbers,
+	       sizeof(wrap->base.port_numbers));
+	wrap->base.have_location = inner->have_location;
 	if (wrap->chunk_size_set)
 		inner->set_out_chunk_size(inner, wrap->pending_chunk_size);
 }
@@ -64,6 +69,13 @@ static int auto_open(struct qdl_device *qdl, const char *serial,
 	usb_dev = usb_init();
 	if (!usb_dev)
 		return -1;
+
+	/* Carry the previously opened location into the fresh inner handle. */
+	usb_dev->bus_number = qdl->bus_number;
+	usb_dev->port_count = qdl->port_count;
+	memcpy(usb_dev->port_numbers, qdl->port_numbers,
+	       sizeof(usb_dev->port_numbers));
+	usb_dev->have_location = qdl->have_location;
 
 #ifdef _WIN32
 	qud_dev = qud_init();

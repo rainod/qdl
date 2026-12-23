@@ -418,13 +418,16 @@ static void test_serial_match_ignores_case(void **state)
 
 	(void)state;
 	set_strings(edl, ARRAY_SIZE(edl));
-	assert_true(usb_match_serial(NULL, "9dbbf967", &edl_desc));
+	assert_int_equal(usb_check_serial(NULL, "9dbbf967", &edl_desc),
+			 USB_SERIAL_MATCH);
 
 	set_strings(edl, ARRAY_SIZE(edl));
-	assert_false(usb_match_serial(NULL, "9dbbf968", &edl_desc));
+	assert_int_equal(usb_check_serial(NULL, "9dbbf968", &edl_desc),
+			 USB_SERIAL_MISMATCH);
 
 	set_strings(edl, 0);
-	assert_true(usb_match_serial(NULL, NULL, &edl_desc));
+	assert_int_equal(usb_check_serial(NULL, NULL, &edl_desc),
+			 USB_SERIAL_MATCH);
 }
 
 int main(void)

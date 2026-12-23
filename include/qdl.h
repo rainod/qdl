@@ -96,6 +96,17 @@ struct qdl_device {
 	char serial[64];
 
 	/*
+	 * Physical location (bus and port chain) of the device last opened.
+	 * Used on reopen to pick the same port when the device no longer
+	 * answers string descriptor requests, as seen once the Firehose
+	 * programmer is running.
+	 */
+	unsigned int bus_number;
+	unsigned char port_numbers[8];
+	int port_count;
+	bool have_location;
+
+	/*
 	 * Open (or reopen) the transport.  @timeout_ms bounds the wait for
 	 * the device to become available; 0 waits indefinitely.  A bounded
 	 * open returns -ETIMEDOUT if the device does not appear in time.

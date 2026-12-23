@@ -192,30 +192,69 @@ static bool usb_read_serial(struct libusb_device_handle *handle,
 	return ret > 0;
 }
 
-static bool usb_match_serial(struct libusb_device_handle *handle, const char *serial,
-			     const struct libusb_device_descriptor *desc)
+enum usb_serial_match {
+	USB_SERIAL_MATCH,
+	USB_SERIAL_MISMATCH,
+	USB_SERIAL_UNAVAILABLE,
+};
+
+static enum usb_serial_match usb_check_serial(struct libusb_device_handle *handle,
+					      const char *serial,
+					      const struct libusb_device_descriptor *desc)
 {
 	char buf[64];
 
 	/* If no serial is requested, consider everything a match */
 	if (!serial)
-		return true;
+		return USB_SERIAL_MATCH;
 
-	if (!usb_read_serial(handle, desc, buf, sizeof(buf))) {
-		ux_debug_tag(UX_TAG_USB,
-			     "serial unavailable, cannot match requested \"%s\"\n",
-			     serial);
-		return false;
-	}
+	if (!usb_read_serial(handle, desc, buf, sizeof(buf)))
+		return USB_SERIAL_UNAVAILABLE;
 
 	if (strcasecmp(buf, serial) != 0) {
 		ux_debug_tag(UX_TAG_USB,
 			     "serial mismatch: device reports \"%s\", requested \"%s\"\n",
 			     buf, serial);
-		return false;
+		return USB_SERIAL_MISMATCH;
 	}
 
-	return true;
+	return USB_SERIAL_MATCH;
+}
+
+static void usb_save_location(struct qdl_device *base, libusb_device *dev)
+{
+	int count;
+
+	base->bus_number = libusb_get_bus_number(dev);
+	count = libusb_get_port_numbers(dev, base->port_numbers,
+					ARRAY_SIZE(base->port_numbers));
+	if (count <= 0) {
+		base->port_count = 0;
+		base->have_location = false;
+		return;
+	}
+
+	base->port_count = count;
+	base->have_location = true;
+}
+
+static bool usb_match_saved_location(const struct qdl_device *base,
+				     libusb_device *dev)
+{
+	unsigned char ports[ARRAY_SIZE(base->port_numbers)];
+	int count;
+
+	if (!base || !base->have_location || !dev)
+		return false;
+
+	if (libusb_get_bus_number(dev) != base->bus_number)
+		return false;
+
+	count = libusb_get_port_numbers(dev, ports, ARRAY_SIZE(ports));
+	if (count != base->port_count)
+		return false;
+
+	return !memcmp(ports, base->port_numbers, count);
 }
 
 /*
@@ -296,21 +335,36 @@ static bool usb_match_edl_interface(const struct libusb_interface_descriptor *if
  * interface. On a match, returns the number of the interface to
  * claim and its bulk endpoint pair.
  */
-static bool usb_match_device(struct libusb_device_handle *handle,
+static bool usb_match_device(struct qdl_device *base,
+			     struct libusb_device_handle *handle,
+			     libusb_device *dev,
 			     const struct libusb_device_descriptor *desc,
 			     const char *serial,
 			     int *ifc_num, struct usb_edl_interface *edl)
 {
 	const struct libusb_interface_descriptor *ifc;
 	struct libusb_config_descriptor *config;
+	enum usb_serial_match match;
 	bool found = false;
 	int ret;
 	int k;
 
-	if (!usb_match_serial(handle, serial, desc))
+	match = usb_check_serial(handle, serial, desc);
+	if (match == USB_SERIAL_UNAVAILABLE) {
+		if (usb_match_saved_location(base, dev)) {
+			ux_debug_tag(UX_TAG_USB,
+				     "serial unavailable, matched saved USB location\n");
+			match = USB_SERIAL_MATCH;
+		} else {
+			ux_debug_tag(UX_TAG_USB,
+				     "serial unavailable, cannot match requested \"%s\"\n",
+				     serial);
+		}
+	}
+	if (match != USB_SERIAL_MATCH)
 		return false;
 
-	ret = libusb_get_active_config_descriptor(libusb_get_device(handle), &config);
+	ret = libusb_get_active_config_descriptor(dev, &config);
 	if (ret < 0) {
 		ux_warnx("failed to acquire USB device's active config descriptor");
 		return false;
@@ -363,7 +417,7 @@ static int usb_open_device(libusb_device *dev,
 		return 0;
 	}
 
-	if (!usb_match_device(handle, desc, serial, &ifc_num, &edl))
+	if (!usb_match_device(&qdl->base, handle, dev, desc, serial, &ifc_num, &edl))
 		goto close;
 
 	libusb_detach_kernel_driver(handle, ifc_num);
@@ -375,6 +429,7 @@ static int usb_open_device(libusb_device *dev,
 	}
 
 	qdl->usb_handle = handle;
+	usb_save_location(&qdl->base, dev);
 	qdl->in_ep = edl.in_ep;
 	qdl->out_ep = edl.out_ep;
 	qdl->in_maxpktsize = edl.in_maxpktsize;
