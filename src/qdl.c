@@ -443,9 +443,16 @@ out:
  */
 static int qdl_reopen_for_firehose(struct qdl_device *qdl, unsigned int delay_ms)
 {
+	char serial[sizeof(qdl->serial)];
 	int ret;
 
 	ux_debug("closing device after Sahara (reopen delay %u ms)\n", delay_ms);
+
+	/*
+	 * Copy before closing: qdl_open() stores the string into qdl->serial,
+	 * which must not alias the caller's source buffer.
+	 */
+	snprintf(serial, sizeof(serial), "%s", qdl->serial);
 
 	qdl_close(qdl);
 
@@ -456,7 +463,7 @@ static int qdl_reopen_for_firehose(struct qdl_device *qdl, unsigned int delay_ms
 		delay_ms -= chunk;
 	}
 
-	ret = qdl_open(qdl, qdl->serial[0] ? qdl->serial : NULL, 0);
+	ret = qdl_open(qdl, serial[0] ? serial : NULL, 0);
 	if (ret) {
 		ux_err("failed to re-open device for Firehose\n");
 		return ret;

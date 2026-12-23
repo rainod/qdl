@@ -1882,6 +1882,7 @@ static int firehose_detect_and_configure(struct qdl_device *qdl,
 		 * up, so bound the wait by the remaining configure timeout.
 		 */
 		if (ret == -EIO || ret == -ENODEV) {
+			char serial[sizeof(qdl->serial)];
 			struct timeval remaining;
 			unsigned int timeout_ms;
 
@@ -1907,11 +1908,10 @@ static int firehose_detect_and_configure(struct qdl_device *qdl,
 				     "re-opening device...",
 				     ret == -EIO ? "I/O" : "no device");
 
+			snprintf(serial, sizeof(serial), "%s", qdl->serial);
 			qdl_close(qdl);
 
-			ret = qdl_open(qdl,
-				       qdl->serial[0] ? qdl->serial : NULL,
-				       timeout_ms);
+			ret = qdl_open(qdl, serial[0] ? serial : NULL, timeout_ms);
 			if (ret < 0) {
 				ux_err("failed to re-open device after "
 				       "transient USB error\n");
