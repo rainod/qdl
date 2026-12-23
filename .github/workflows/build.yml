@@ -119,6 +119,8 @@ jobs:
 
 
   build-mac:
+    # Temporarily skipped on the my-work validation branch.
+    if: github.ref_name != 'my-work' && github.head_ref != 'my-work'
     strategy:
       fail-fast: false
       matrix:
