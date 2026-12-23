@@ -433,28 +433,20 @@ out:
 }
 
 /*
- * Close the transport used for Sahara and reopen it for Firehose.
+ * Wait @delay_ms after Sahara completes before starting Firehose.
  *
  * On a number of targets the USB device re-enumerates when the programmer
- * starts running after Sahara completes, leaving the original handle stale.
- * Closing it up front and waiting @delay_ms before reopening (which blocks
- * in the backend open loop until the device is available) gives the new
- * device instance time to bind.  A zero delay reopens right away.
+ * starts running after Sahara completes.  Waiting gives the device time to
+ * settle while keeping the Sahara handle open.  If the handle turns out to
+ * be stale, firehose_detect_and_configure() closes and reopens it when the
+ * configure request hits -EIO/-ENODEV.  A zero delay returns immediately.
  */
-static int qdl_reopen_for_firehose(struct qdl_device *qdl, unsigned int delay_ms)
+static void qdl_post_sahara_delay(unsigned int delay_ms)
 {
-	char serial[sizeof(qdl->serial)];
-	int ret;
+	if (!delay_ms)
+		return;
 
-	ux_debug("closing device after Sahara (reopen delay %u ms)\n", delay_ms);
-
-	/*
-	 * Copy before closing: qdl_open() stores the string into qdl->serial,
-	 * which must not alias the caller's source buffer.
-	 */
-	snprintf(serial, sizeof(serial), "%s", qdl->serial);
-
-	qdl_close(qdl);
+	ux_debug("waiting %u ms after Sahara before Firehose\n", delay_ms);
 
 	while (delay_ms) {
 		unsigned int chunk = MIN(delay_ms, 100u);
@@ -462,14 +454,6 @@ static int qdl_reopen_for_firehose(struct qdl_device *qdl, unsigned int delay_ms
 		usleep(chunk * 1000);
 		delay_ms -= chunk;
 	}
-
-	ret = qdl_open(qdl, serial[0] ? serial : NULL, 0);
-	if (ret) {
-		ux_err("failed to re-open device for Firehose\n");
-		return ret;
-	}
-
-	return 0;
 }
 
 static int qdl_ensure_configured(struct list_head *ops, enum qdl_storage_type storage_type)
@@ -1029,11 +1013,8 @@ static int qdl_flash(int argc, char **argv)
 	if (ret < 0)
 		goto out_cleanup;
 
-	if (qdl->dev_type != QDL_DEVICE_SIM) {
-		ret = qdl_reopen_for_firehose(qdl, opts.post_sahara_delay_ms);
-		if (ret)
-			goto out_cleanup;
-	}
+	if (qdl->dev_type != QDL_DEVICE_SIM)
+		qdl_post_sahara_delay(opts.post_sahara_delay_ms);
 
 	if (ufs_need_provisioning(&ufs))
 		ret = firehose_provision(qdl, &ufs, opts.skip_reset);

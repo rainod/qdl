@@ -70,8 +70,8 @@ void print_usage(FILE *out)
 		  "\t\tUse readback mechanism M to skip <program> entries already on flash;");
 	fprintf(out, "                 \t\tM: <none|sha256> (default: none)\n");
 	usage_opt(out, "     ", "--post-sahara-delay=T",
-		  "\tWait T milliseconds after Sahara completes before reopening the device");
-	fprintf(out, "                 \t\tfor Firehose (default: 0)\n");
+		  "\tWait T milliseconds after Sahara completes before starting Firehose");
+	fprintf(out, "                 \t\t(default: 0)\n");
 	usage_opt(out, " ", "-h, --help", "\t\t\tPrint this usage info");
 	usage_opt(out, " ", "<program-xml>", "\t\txml file containing <program> or <erase> directives");
 	usage_opt(out, " ", "<patch-xml>", "\t\txml file containing <patch> directives");
