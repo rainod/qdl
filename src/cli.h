@@ -18,7 +18,8 @@ enum {
 	OPT_SERIAL,
 	OPT_DISK_IMAGE,
 	OPT_DISK_SIZE,
-	OPT_NO_ZLP_AWARE_HOST
+	OPT_NO_ZLP_AWARE_HOST,
+	OPT_POST_SAHARA_DELAY
 };
 
 /* Command-line options and flags for a flashing run. */
@@ -34,6 +35,7 @@ struct qdl_opts {
 	uint64_t image_size;
 	long out_chunk_size;
 	unsigned int slot;
+	unsigned int post_sahara_delay_ms;
 	bool finalize_provisioning;
 	bool allow_fusing;
 	bool allow_missing;

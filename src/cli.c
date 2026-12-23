@@ -69,6 +69,9 @@ void print_usage(FILE *out)
 	usage_opt(out, "     ", "--skipblock=M",
 		  "\t\tUse readback mechanism M to skip <program> entries already on flash;");
 	fprintf(out, "                 \t\tM: <none|sha256> (default: none)\n");
+	usage_opt(out, "     ", "--post-sahara-delay=T",
+		  "\tWait T milliseconds after Sahara completes before reopening the device");
+	fprintf(out, "                 \t\tfor Firehose (default: 0)\n");
 	usage_opt(out, " ", "-h, --help", "\t\t\tPrint this usage info");
 	usage_opt(out, " ", "<program-xml>", "\t\txml file containing <program> or <erase> directives");
 	usage_opt(out, " ", "<patch-xml>", "\t\txml file containing <patch> directives");
@@ -197,6 +200,25 @@ static int parse_size(const char *arg, uint64_t *size)
 	return 0;
 }
 
+/* Parse a non-negative delay in milliseconds */
+static int parse_delay_ms(const char *arg, unsigned int *delay)
+{
+	unsigned long value;
+	char *end;
+
+	if (arg[0] < '0' || arg[0] > '9')
+		return -1;
+
+	errno = 0;
+	value = strtoul(arg, &end, 10);
+	if (errno || *end != '\0' || value > UINT_MAX)
+		return -1;
+
+	*delay = value;
+
+	return 0;
+}
+
 /*
  * Parse the flashing options into @opts and leave optind pointing at the
  * first positional argument. Fatal value errors (unknown storage/backend/
@@ -226,6 +248,7 @@ int qdl_parse_args(int argc, char **argv, struct qdl_opts *opts)
 		{"skipblock", required_argument, 0, OPT_SKIPBLOCK},
 		{"disk-image", required_argument, 0, OPT_DISK_IMAGE},
 		{"disk-size", required_argument, 0, OPT_DISK_SIZE},
+		{"post-sahara-delay", required_argument, 0, OPT_POST_SAHARA_DELAY},
 		{"help", no_argument, 0, 'h'},
 		{0, 0, 0, 0}
 	};
@@ -327,6 +350,11 @@ int qdl_parse_args(int argc, char **argv, struct qdl_opts *opts)
 		case OPT_DISK_SIZE:
 			if (parse_size(optarg, &opts->image_size) < 0)
 				ux_diex(1, "invalid --disk-size \"%s\" (expected <bytes>[K|M|G])",
+					optarg);
+			break;
+		case OPT_POST_SAHARA_DELAY:
+			if (parse_delay_ms(optarg, &opts->post_sahara_delay_ms) < 0)
+				ux_diex(1, "invalid --post-sahara-delay \"%s\" (expected milliseconds)",
 					optarg);
 			break;
 		case 'h':

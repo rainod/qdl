@@ -614,7 +614,11 @@ static void usb_close(struct qdl_device *qdl)
 {
 	struct qdl_device_usb *qdl_usb = container_of(qdl, struct qdl_device_usb, base);
 
+	if (!qdl_usb->usb_handle)
+		return;
+
 	libusb_close(qdl_usb->usb_handle);
+	qdl_usb->usb_handle = NULL;
 	libusb_exit(NULL);
 }
 

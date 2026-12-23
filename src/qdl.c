@@ -432,6 +432,39 @@ out:
 	return ret;
 }
 
+/*
+ * Close the transport used for Sahara and reopen it for Firehose.
+ *
+ * On a number of targets the USB device re-enumerates when the programmer
+ * starts running after Sahara completes, leaving the original handle stale.
+ * Closing it up front and waiting @delay_ms before reopening (which blocks
+ * in the backend open loop until the device is available) gives the new
+ * device instance time to bind.  A zero delay reopens right away.
+ */
+static int qdl_reopen_for_firehose(struct qdl_device *qdl, unsigned int delay_ms)
+{
+	int ret;
+
+	ux_debug("closing device after Sahara (reopen delay %u ms)\n", delay_ms);
+
+	qdl_close(qdl);
+
+	while (delay_ms) {
+		unsigned int chunk = MIN(delay_ms, 100u);
+
+		usleep(chunk * 1000);
+		delay_ms -= chunk;
+	}
+
+	ret = qdl_open(qdl, qdl->serial[0] ? qdl->serial : NULL, 0);
+	if (ret) {
+		ux_err("failed to re-open device for Firehose\n");
+		return ret;
+	}
+
+	return 0;
+}
+
 static int qdl_ensure_configured(struct list_head *ops, enum qdl_storage_type storage_type)
 {
 	struct firehose_op *op;
@@ -988,6 +1021,12 @@ static int qdl_flash(int argc, char **argv)
 	ret = sahara_run(qdl, sahara_images, NULL, NULL);
 	if (ret < 0)
 		goto out_cleanup;
+
+	if (qdl->dev_type != QDL_DEVICE_SIM) {
+		ret = qdl_reopen_for_firehose(qdl, opts.post_sahara_delay_ms);
+		if (ret)
+			goto out_cleanup;
+	}
 
 	if (ufs_need_provisioning(&ufs))
 		ret = firehose_provision(qdl, &ufs, opts.skip_reset);
