@@ -188,6 +188,7 @@ static void test_defaults(void **state)
 	assert_false(o.skip_reset);
 	assert_true(o.zlp_aware_host);
 	assert_int_equal(o.out_chunk_size, 0);
+	assert_int_equal(o.post_sahara_delay_ms, 0);
 }
 
 static void test_storage_and_backend(void **state)
@@ -260,6 +261,24 @@ static void test_disk_image(void **state)
 
 	assert_int_equal(parse(&o, suffix), QDL_ARGS_OK);
 	assert_true(o.image_size == 16ULL << 30);
+}
+
+static void test_post_sahara_delay(void **state)
+{
+	static const char *const delay[] = {
+		"qdl", "--post-sahara-delay", "250", "prog", "f", NULL
+	};
+	static const char *const zero[] = {
+		"qdl", "--post-sahara-delay=0", "prog", "f", NULL
+	};
+	struct qdl_opts o;
+	(void)state;
+
+	assert_int_equal(parse(&o, delay), QDL_ARGS_OK);
+	assert_int_equal(o.post_sahara_delay_ms, 250);
+
+	assert_int_equal(parse(&o, zero), QDL_ARGS_OK);
+	assert_int_equal(o.post_sahara_delay_ms, 0);
 }
 
 static void test_flags_and_values(void **state)
@@ -423,6 +442,7 @@ int main(void)
 		cmocka_unit_test(test_storage_and_backend),
 
 		cmocka_unit_test(test_disk_image),
+		cmocka_unit_test(test_post_sahara_delay),
 		cmocka_unit_test(test_dry_run_skipblock_and_zlp),
 		cmocka_unit_test(test_flags_and_values),
 		cmocka_unit_test(test_help_version_and_usage),

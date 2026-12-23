@@ -895,6 +895,29 @@ err_alias:
 	return NULL;
 }
 
+/*
+ * Wait @delay_ms after Sahara completes before starting Firehose.
+ *
+ * On some targets the device needs a moment to settle after Sahara
+ * finishes and before the Firehose programmer starts consuming commands.
+ * Keep the Sahara handle open and simply wait; a zero delay returns
+ * immediately.
+ */
+static void qdl_post_sahara_delay(unsigned int delay_ms)
+{
+	if (!delay_ms)
+		return;
+
+	ux_debug("waiting %u ms after Sahara before Firehose\n", delay_ms);
+
+	while (delay_ms) {
+		unsigned int chunk = MIN(delay_ms, 100u);
+
+		usleep(chunk * 1000);
+		delay_ms -= chunk;
+	}
+}
+
 static int qdl_flash(int argc, char **argv)
 {
 	struct sahara_image sahara_images[MAPPING_SZ] = {};
@@ -988,6 +1011,9 @@ static int qdl_flash(int argc, char **argv)
 	ret = sahara_run(qdl, sahara_images, NULL, NULL);
 	if (ret < 0)
 		goto out_cleanup;
+
+	if (qdl->dev_type != QDL_DEVICE_SIM)
+		qdl_post_sahara_delay(opts.post_sahara_delay_ms);
 
 	if (ufs_need_provisioning(&ufs))
 		ret = firehose_provision(qdl, &ufs, opts.skip_reset);
